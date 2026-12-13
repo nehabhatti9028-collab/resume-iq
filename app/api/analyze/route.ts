@@ -1,3 +1,4 @@
+
 import { createClient } from "@/lib/supabase/server";
 import mammoth from "mammoth";
 import { GoogleGenAI } from "@google/genai";
@@ -18,19 +19,14 @@ function parseAIJson(text: string) {
     throw new Error("Gemini did not return valid JSON.");
   }
 
-  return JSON.parse(
-    cleaned.slice(firstBrace, lastBrace + 1)
-  );
+  return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
 }
 
 export async function POST(request: Request) {
   let storagePath: string | null = null;
 
   try {
-    // --------------------------------
-    // SUPABASE
-    // --------------------------------
-
+    // SUPABASE AUTHENTICATION
     const supabase = await createClient();
 
     const {
@@ -40,47 +36,33 @@ export async function POST(request: Request) {
 
     if (authError || !user) {
       return Response.json(
-        {
-          error: "Please sign in before analyzing your resume.",
-        },
+        { error: "Please sign in before analyzing your resume." },
         { status: 401 }
       );
     }
 
-    // --------------------------------
     // GET FILE
-    // --------------------------------
-
     const formData = await request.formData();
     const file = formData.get("file");
 
     if (!(file instanceof File)) {
       return Response.json(
-        {
-          error: "Please select a PDF or DOCX resume.",
-        },
+        { error: "Please select a PDF or DOCX resume." },
         { status: 400 }
       );
     }
 
-    // --------------------------------
     // FILE VALIDATION
-    // --------------------------------
-
     if (file.size === 0) {
       return Response.json(
-        {
-          error: "The selected file is empty.",
-        },
+        { error: "The selected file is empty." },
         { status: 400 }
       );
     }
 
     if (file.size > 10 * 1024 * 1024) {
       return Response.json(
-        {
-          error: "File size must be less than 10MB.",
-        },
+        { error: "File size must be less than 10MB." },
         { status: 400 }
       );
     }
@@ -92,17 +74,12 @@ export async function POST(request: Request) {
 
     if (!allowedTypes.includes(file.type)) {
       return Response.json(
-        {
-          error: "Only PDF and DOCX files are supported.",
-        },
+        { error: "Only PDF and DOCX files are supported." },
         { status: 400 }
       );
     }
 
-    // --------------------------------
     // SUPABASE STORAGE
-    // --------------------------------
-
     storagePath = `${user.id}/${crypto.randomUUID()}-${file.name}`;
 
     const uploadResult = await supabase.storage
@@ -113,39 +90,22 @@ export async function POST(request: Request) {
       });
 
     if (uploadResult.error) {
-      console.error(
-        "SUPABASE STORAGE ERROR:",
-        uploadResult.error
-      );
+      console.error("SUPABASE STORAGE ERROR:", uploadResult.error);
 
       return Response.json(
-        {
-          error:
-            "Resume upload failed. Please check Supabase Storage.",
-        },
+        { error: "Resume upload failed. Please check Supabase Storage." },
         { status: 500 }
       );
     }
 
-    // --------------------------------
     // READ FILE
-    // --------------------------------
-
-    const buffer = Buffer.from(
-      await file.arrayBuffer()
-    );
-
+    const buffer = Buffer.from(await file.arrayBuffer());
     let extractedText = "";
 
-    // --------------------------------
     // PDF EXTRACTION
-    // --------------------------------
-
     if (file.type === "application/pdf") {
       try {
-        const result = await extractText(
-          new Uint8Array(buffer)
-        );
+        const result = await extractText(new Uint8Array(buffer));
 
         if (Array.isArray(result.text)) {
           extractedText = result.text.join("\n");
@@ -153,70 +113,41 @@ export async function POST(request: Request) {
           extractedText = String(result.text || "");
         }
       } catch (error) {
-        console.error(
-          "PDF EXTRACTION ERROR:",
-          error
-        );
+        console.error("PDF EXTRACTION ERROR:", error);
 
         return Response.json(
-          {
-            error:
-              "This PDF could not be read. Please upload a text-based PDF.",
-          },
+          { error: "This PDF could not be read. Please upload a text-based PDF." },
           { status: 422 }
         );
       }
     }
 
-    // --------------------------------
     // DOCX EXTRACTION
-    // --------------------------------
-
     if (
       file.type ===
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     ) {
       try {
-        const result =
-          await mammoth.extractRawText({
-            buffer,
-          });
-
+        const result = await mammoth.extractRawText({ buffer });
         extractedText = result.value || "";
       } catch (error) {
-        console.error(
-          "DOCX EXTRACTION ERROR:",
-          error
-        );
+        console.error("DOCX EXTRACTION ERROR:", error);
 
         return Response.json(
-          {
-            error:
-              "This DOCX file could not be read.",
-          },
+          { error: "This DOCX file could not be read." },
           { status: 422 }
         );
       }
     }
 
-    // --------------------------------
     // CLEAN RESUME TEXT
-    // --------------------------------
-
     const resumeText = extractedText
       .replace(/\r/g, "\n")
       .replace(/[ \t]+/g, " ")
       .replace(/\n{3,}/g, "\n\n")
       .trim();
 
-    console.log(
-      "RESUME TEXT LENGTH:",
-      resumeText.length
-    );
-
-    // --------------------------------
-    // CHECK EXTRACTED TEXT
-    // --------------------------------
+    console.log("RESUME TEXT LENGTH:", resumeText.length);
 
     if (resumeText.length < 80) {
       return Response.json(
@@ -228,16 +159,11 @@ export async function POST(request: Request) {
       );
     }
 
-    // --------------------------------
     // GEMINI API KEY
-    // --------------------------------
-
     const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
-      console.error(
-        "GEMINI_API_KEY is missing."
-      );
+      console.error("GEMINI_API_KEY is missing.");
 
       return Response.json(
         {
@@ -248,29 +174,23 @@ export async function POST(request: Request) {
       );
     }
 
-    // --------------------------------
-    // LIMIT TEXT
-    // --------------------------------
-
-    const resumeForAI =
-      resumeText.slice(0, 30000);
-
+    // LIMIT RESUME TEXT
+    const resumeForAI = resumeText.slice(0, 30000);
     let aiText = "";
 
-    // --------------------------------
-    // GEMINI AI
-    // --------------------------------
-
+    // GEMINI AI WITH AUTOMATIC RETRIES
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-      });
+      const ai = new GoogleGenAI({ apiKey });
 
-      const response =
-        await ai.models.generateContent({
-          model: "gemini-3.5-flash-lite",
+      const maxAttempts = 3;
+      let response: any = null;
 
-          contents: `
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          response = await ai.models.generateContent({
+            model: "gemini-3.5-flash-lite",
+
+            contents: `
 You are an expert technical recruiter.
 
 Analyze the resume provided below.
@@ -317,105 +237,129 @@ RESUME:
 ${resumeForAI}
 `,
 
-          config: {
-            responseMimeType: "application/json",
-          },
-        });
+            config: {
+              responseMimeType: "application/json",
+            },
+          });
+
+          break;
+        } catch (error) {
+          const err = error as {
+            status?: number;
+            code?: number;
+            message?: string;
+          };
+
+          const status = Number(err?.status ?? err?.code ?? 0);
+          const message =
+            error instanceof Error ? error.message : String(error);
+
+          const temporary =
+            [429, 500, 502, 503, 504].includes(status) ||
+            /high demand|temporarily unavailable|unavailable|rate.?limit|overloaded/i.test(
+              message
+            );
+
+          console.error(
+            `GEMINI ATTEMPT ${attempt}/${maxAttempts} FAILED:`,
+            error
+          );
+
+          if (!temporary || attempt === maxAttempts) {
+            throw error;
+          }
+
+          const delayMs = 1200 * 2 ** (attempt - 1);
+
+          console.log(
+            `Gemini temporarily unavailable. Retrying in ${delayMs}ms...`
+          );
+
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+      }
+
+      if (!response) {
+        throw new Error("Gemini did not return a response after retries.");
+      }
 
       aiText = response.text || "";
 
-      console.log(
-        "GEMINI RESPONSE RECEIVED"
-      );
-    } catch (error) {
-      console.error(
-        "GEMINI ANALYSIS ERROR:",
-        error
-      );
+      if (!aiText.trim()) {
+        throw new Error("Gemini returned an empty response. Please try again.");
+      }
 
+      console.log("GEMINI RESPONSE RECEIVED");
+    } catch (error) {
+      console.error("GEMINI ANALYSIS ERROR:", error);
+
+      const err = error as {
+        status?: number;
+        code?: number;
+        message?: string;
+      };
+
+      const status = Number(err?.status ?? err?.code ?? 0);
       const message =
-        error instanceof Error
-          ? error.message
-          : String(error);
+        error instanceof Error ? error.message : String(error);
+
+      let friendlyMessage =
+        "Gemini could not analyze this resume. Please try again.";
+
+      if (status === 503 || /high demand|overloaded/i.test(message)) {
+        friendlyMessage =
+          "Gemini is experiencing high demand right now. Please wait a minute and try again.";
+      } else if (status === 429 || /rate.?limit/i.test(message)) {
+        friendlyMessage =
+          "Gemini request limit reached. Please wait a little and try again.";
+      }
 
       return Response.json(
-        {
-          error: `Gemini Error: ${message}`,
-        },
+        { error: friendlyMessage },
         { status: 502 }
       );
     }
 
-    // --------------------------------
     // PARSE GEMINI JSON
-    // --------------------------------
-
     let analysis: any;
 
     try {
       analysis = parseAIJson(aiText);
     } catch (error) {
-      console.error(
-        "GEMINI JSON PARSE ERROR:",
-        error
-      );
-
-      console.error(
-        "GEMINI RAW RESPONSE:",
-        aiText
-      );
+      console.error("GEMINI JSON PARSE ERROR:", error);
+      console.error("GEMINI RAW RESPONSE:", aiText);
 
       return Response.json(
-        {
-          error:
-            "Gemini returned an invalid analysis. Please try again.",
-        },
+        { error: "Gemini returned an invalid analysis. Please try again." },
         { status: 502 }
       );
     }
 
-    // --------------------------------
     // NORMALIZE DATA
-    // --------------------------------
-
     const score = Math.max(
       0,
-      Math.min(
-        100,
-        Number(analysis.score) || 0
-      )
+      Math.min(100, Number(analysis.score) || 0)
     );
 
-    const summary = String(
-      analysis.summary || ""
-    );
+    const summary = String(analysis.summary || "");
 
-    const strengths =
-      Array.isArray(analysis.strengths)
-        ? analysis.strengths.map(String)
-        : [];
+    const strengths = Array.isArray(analysis.strengths)
+      ? analysis.strengths.map(String)
+      : [];
 
-    const opportunities =
-      Array.isArray(
-        analysis.opportunities
-      )
-        ? analysis.opportunities.map(String)
-        : [];
+    const opportunities = Array.isArray(analysis.opportunities)
+      ? analysis.opportunities.map(String)
+      : [];
 
-    const keywords =
-      Array.isArray(analysis.keywords)
-        ? analysis.keywords.map(String)
-        : [];
+    const keywords = Array.isArray(analysis.keywords)
+      ? analysis.keywords.map(String)
+      : [];
 
-    const comments =
-      Array.isArray(analysis.comments)
-        ? analysis.comments
-        : [];
+    const comments = Array.isArray(analysis.comments)
+      ? analysis.comments
+      : [];
 
-    // --------------------------------
     // SAVE TO SUPABASE DATABASE
-    // --------------------------------
-
     const {
       data,
       error: databaseError,
@@ -432,8 +376,7 @@ ${resumeForAI}
         keywords,
         comments,
       })
-      .select(
-        `
+      .select(`
         id,
         file_name,
         resume_text,
@@ -444,15 +387,11 @@ ${resumeForAI}
         keywords,
         comments,
         created_at
-        `
-      )
+      `)
       .single();
 
     if (databaseError) {
-      console.error(
-        "SUPABASE DATABASE ERROR:",
-        databaseError
-      );
+      console.error("SUPABASE DATABASE ERROR:", databaseError);
 
       return Response.json(
         {
@@ -463,57 +402,30 @@ ${resumeForAI}
       );
     }
 
-    // --------------------------------
     // SUCCESS
-    // --------------------------------
-
-    return Response.json(
-      data,
-      { status: 200 }
-    );
+    return Response.json(data, { status: 200 });
   } catch (error) {
-    console.error(
-      "RESUME ANALYSIS ERROR:",
-      error
-    );
+    console.error("RESUME ANALYSIS ERROR:", error);
 
     const message =
-      error instanceof Error
-        ? error.message
-        : "Something went wrong.";
+      error instanceof Error ? error.message : "Something went wrong.";
 
-    return Response.json(
-      {
-        error: message,
-      },
-      { status: 500 }
-    );
+    return Response.json({ error: message }, { status: 500 });
   } finally {
-    // --------------------------------
     // DELETE TEMPORARY STORAGE FILE
-    // --------------------------------
-
     if (storagePath) {
       try {
-        const supabase =
-          await createClient();
+        const supabase = await createClient();
 
-        const { error } =
-          await supabase.storage
-            .from("resume-uploads")
-            .remove([storagePath]);
+        const { error } = await supabase.storage
+          .from("resume-uploads")
+          .remove([storagePath]);
 
         if (error) {
-          console.error(
-            "STORAGE CLEANUP ERROR:",
-            error
-          );
+          console.error("STORAGE CLEANUP ERROR:", error);
         }
       } catch (error) {
-        console.error(
-          "CLEANUP ERROR:",
-          error
-        );
+        console.error("CLEANUP ERROR:", error);
       }
     }
   }
