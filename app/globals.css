@@ -1468,6 +1468,34 @@ select:focus-visible {
   }
 }
 
+/* Staggered content reveal */
+
+.dashboard > .welcome {
+  animation: fadeUp .55s cubic-bezier(.2,.7,.2,1) .06s both;
+}
+
+.dashboard > .stat-grid {
+  animation: fadeUp .55s cubic-bezier(.2,.7,.2,1) .14s both;
+}
+
+.dashboard > .content-grid,
+.dashboard > .empty-state,
+.dashboard > .job-match-form,
+.dashboard > .paper {
+  animation: fadeUp .55s cubic-bezier(.2,.7,.2,1) .22s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard > .welcome,
+  .dashboard > .stat-grid,
+  .dashboard > .content-grid,
+  .dashboard > .empty-state,
+  .dashboard > .job-match-form,
+  .dashboard > .paper {
+    animation: none !important;
+  }
+}
+
 /* Mobile performance */
 
 @media (max-width: 700px) {
